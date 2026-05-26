@@ -32,86 +32,86 @@ import relayModule
 
 class BNCBOX(QWidget):
      
-    def __init__(self,com='com3',parent=None):
+    def __init__(self,com='com3', relayChannel=2,name='Zita',parent=None):
         
         super(BNCBOX, self).__init__(parent)
         self.setStyleSheet(qdarkstyle.load_stylesheet(qt_api='pyqt6'))
-        sepa=os.sep
+        sepa = os.sep
         p = pathlib.Path(__file__)
-        self.icon=str(p.parent) + sepa+'icons'+sepa
+        self.icon = str(p.parent) + sepa+'icons'+sepa
         self.setWindowIcon(QIcon(self.icon+'LOA.png'))
-        self.com=com
-        self.confBNC=QtCore.QSettings("confBNC.ini", QtCore.QSettings.Format.IniFormat)
+        self.com = com
+        self.name = name
+        self.confBNC = QtCore.QSettings("confBNC.ini", QtCore.QSettings.Format.IniFormat)
         #self.ser=serial.Serial("/dev/ttyUSB0")
-        rm=pyvisa.ResourceManager()
-        
+        rm = pyvisa.ResourceManager()
+        self.relayChanel = relayChannel
         # Ouverture du BNC
-        self.bnc=rm.open_resource(self.com)
+        self.bnc = rm.open_resource(self.com)
         self.bnc.term_chars='\r\n'
-        self.bnc.read_termination='\r\n'
-        self.bnc.send_end=True
-        self.bnc.baud_rate=9600
+        self.bnc.read_termination = '\r\n'
+        self.bnc.send_end = True
+        self.bnc.baud_rate = 9600
         
         self.bnc.query("*IDN?")
-        numSerie=self.bnc.read()
+        numSerie = self.bnc.read()
         print('connected @ BNc s/n : ',numSerie)
-        self.setWindowTitle('ROSA : Berkley Nucleonics Corporation' + ' s/n: ' + str(numSerie) )
+        self.setWindowTitle(f' {self.name} : Berkley Nucleonics Corporation   s/n:  {str(numSerie)}' )
         self.bnc.write(":PULSE0:STAT OFF") # not running at starting
         self.bnc.write(":PULS:EXT:LEV 2.1")
         self.bnc.write(":PULS:EXT:EDGERIS")
         self.bnc.write(":PULS:EXT:POL:HIGH")
-        self.isrunnig=False
-        self.onehzIsRunning=False
+        self.isrunnig = False
+        self.onehzIsRunning = False
         # relay connexion to switch 1KHz to trig Shot 
-        self.relay=relayModule.RELAY()
+        self.relay = relayModule.RELAY(ip = "10.0.8.110", port = 17494,moduleID = 19)
         self.relay.connect()
         time.sleep(0.1)
-        self.relay.setDO1Inactive()
+        for i in range (1,7):
+            self.relay.digitalActive(i, 0) # toutes voies du relay en mode tir 
         self.setup()
         self.actionButton()
         self.iniValue()
 
     def setup(self):
-
-        vbox=QVBoxLayout()
-        hbox=QHBoxLayout()
-
-        self.trig=QComboBox(self)
+        vbox = QVBoxLayout()
+        hbox = QHBoxLayout()
+        self.trig = QComboBox(self)
         self.trig.addItem('Triggered')
         self.trig.addItem('Gated')
         self.trig.addItem('Disable')
         hbox.addWidget(self.trig)
 
-        self.mode=QComboBox(self)
+        self.mode = QComboBox(self)
         self.mode.addItem('Continuous')
         self.mode.addItem('Duty circle')
         self.mode.addItem('Burst')
         self.mode.addItem('Single Shot')
         hbox.addWidget(self.mode)
 
-        self.startButton=QToolButton(self)
+        self.startButton = QToolButton(self)
         self.startButton.setText("run")
         hbox.addWidget(self.startButton)
         vbox.addLayout(hbox)
 
-        self.widCh1=WIDGETBNC(channel='PULSE1',conf=self.confBNC,color='blue',parent=self)
+        self.widCh1 = WIDGETBNC(channel='PULSE1',conf=self.confBNC,color='blue',parent=self)
         vbox.addWidget(self.widCh1)
-        self.widCh2=WIDGETBNC(channel='PULSE2',conf=self.confBNC,color='red',parent=self)
+        self.widCh2 = WIDGETBNC(channel='PULSE2',conf=self.confBNC,color='red',parent=self)
         vbox.addWidget(self.widCh2)
-        self.widCh3=WIDGETBNC(channel='PULSE3',conf=self.confBNC,color='magenta',parent=self)
+        self.widCh3 = WIDGETBNC(channel='PULSE3',conf=self.confBNC,color='magenta',parent=self)
         vbox.addWidget(self.widCh3)
-        self.widCh4=WIDGETBNC(channel='PULSE4',conf=self.confBNC,color='cyan',parent=self)
+        self.widCh4 = WIDGETBNC(channel='PULSE4',conf=self.confBNC,color='cyan',parent=self)
         vbox.addWidget(self.widCh4)
 
-        self.softTriggButton=QToolButton()
+        self.softTriggButton = QToolButton()
         self.softTriggButton.setText('Soft Trig')
         hbox.addWidget(self.softTriggButton)
-        self.OneHzTriggButton=QToolButton()
+        self.OneHzTriggButton = QToolButton()
         self.OneHzTriggButton.setText('1hz')
         hbox.addWidget(self.OneHzTriggButton)
-        delayLabel=QLabel('Delay 1hz')
+        delayLabel = QLabel('Delay 1hz')
         hbox.addWidget(delayLabel)
-        self.hzDelay=QDoubleSpinBox()
+        self.hzDelay = QDoubleSpinBox()
         hbox.addWidget(self.hzDelay)
         self.setLayout(vbox)
     
@@ -123,11 +123,8 @@ class BNCBOX(QWidget):
          self.softTriggButton.clicked.connect(self.SOFT)
          self.OneHzTriggButton.clicked.connect(self.ONEHZ)
          self.hzDelay.editingFinished.connect(self.DELAYHZ)
-                                               
-
 
     def TRIG(self):
-
         if self.trig.currentIndex()==0:
             self.bnc.write(':PULSE0:EXT:MOD TRIG')
             self.confBNC.setValue('T0/trig','TRIG')
@@ -138,7 +135,6 @@ class BNCBOX(QWidget):
             self.bnc.write(':PULSE0:EXT:MOD DIS')
             self.confBNC.setValue('T0/trig','Dis')
             
-    
     def MODE(self):
 
         if self.mode.currentIndex()==0:
@@ -155,8 +151,7 @@ class BNCBOX(QWidget):
             self.confBNC.setValue('T0/mode','SING')
 
     def RUN(self):
-
-        if self.isrunnig==False:
+        if self.isrunnig is False:
             self.bnc.write(":PULSE0:STAT ON") 
             self.startButton.setStyleSheet("background-color: green")
             self.startButton.setText("Running")
@@ -166,18 +161,18 @@ class BNCBOX(QWidget):
             self.anim.start()
             self.anim.setDuration(3000)
             self.anim.setLoopCount(-1)
-            self.isrunnig=True
+            self.isrunnig = True
         else :
             self.bnc.write(":PULSE0:STAT OFF") 
             self.startButton.setStyleSheet("background-color: transparent")
             self.startButton.setText("Run")
-            self.isrunnig=False
+            self.isrunnig = False
             self.anim.stop()
 
     def ONEHZ(self):
         # print(self.onehzIsRunning)
-        if self.onehzIsRunning==False:
-            if self.isrunnig==False:
+        if self.onehzIsRunning is False:
+            if self.isrunnig is False:
                 self.RUN() 
             self.onehzIsRunning=True
             self.OneHzTriggButton.setStyleSheet("background-color: red")
@@ -196,10 +191,11 @@ class BNCBOX(QWidget):
             mess=':PULSE4:DELAY '+str(round(float(v4+d),9))
             self.bnc.write(mess)
             #self.bnc.query(":DISP:UPDATE")
-            self.relay.setDO1Active()  # relay on 1hz
+            self.relay.digitalInactive(self.relayChanel, 0) # 1 HZ et le relay 8 open -inactive comme ca quand plus d'elect ni tir ni 1 hz 
+            self.relay.digitalActive(8, 0)  # 1 HZ
         else:
             self.OneHzTriggButton.setStyleSheet("background-color: transparent")
-            self.relay.setDO1Inactive()
+            self.relay.digitalActive(self.relayChanel, 0) # mode tir
             time.sleep(0.1)
             self.widCh1.valueIni()
             time.sleep(0.1)
@@ -213,7 +209,7 @@ class BNCBOX(QWidget):
             self.onehzIsRunning=False
 
     def SOFT(self):
-            if self.isrunnig==False:
+            if self.isrunnig is False:
                 self.RUN() 
                 time.sleep(0.1)
                 self.bnc.write('*TRG')
@@ -225,29 +221,29 @@ class BNCBOX(QWidget):
         
     def iniValue(self):
         
-        if self.confBNC.value("T0/trig")=='TRIG':
+        if self.confBNC.value("T0/trig") == 'TRIG':
             self.trig.setCurrentIndex(0)
-        if self.confBNC.value("T0/trig")=='GATE':
+        if self.confBNC.value("T0/trig") == 'GATE':
             self.trig.setCurrentIndex(1)
-        if self.confBNC.value("T0/trig")=='DIS':
+        if self.confBNC.value("T0/trig") == 'DIS':
             self.trig.setCurrentIndex(2)
         self.TRIG()
         
-        if self.confBNC.value("T0/mode")=='NORM':
+        if self.confBNC.value("T0/mode") == 'NORM':
             self.mode.setCurrentIndex(0)
-        if self.confBNC.value("T0/mode")=='DCYC':
+        if self.confBNC.value("T0/mode") == 'DCYC':
             self.mode.setCurrentIndex(1)
-        if self.confBNC.value("T0/mode")=='BURS':
+        if self.confBNC.value("T0/mode") == 'BURS':
             self.mode.setCurrentIndex(2)
-        if self.confBNC.value("T0/mode")=='SING':
+        if self.confBNC.value("T0/mode") == 'SING':
             self.mode.setCurrentIndex(3)
         self.MODE()
         #self.bnc.query(":DISP:UPDATE")
         self.hzDelay.setValue(float(self.confBNC.value("T0/delayHz")))
-        self.delayHz=self.hzDelay.value()
+        self.delayHz = self.hzDelay.value()
 
     def DELAYHZ(self):
-        self.delayHz=self.hzDelay.value()
+        self.delayHz = self.hzDelay.value()
         self.confBNC.setValue("T0/delayHz",self.delayHz)
 
     def closeEvent(self,event):
@@ -262,33 +258,33 @@ class WIDGETBNC(QWidget):
         
         super(WIDGETBNC, self).__init__(parent)
         
-        self.isWinOpen=False
-        self.channel=channel
-        self.color=color
-        self.parent=parent
-        self.bnc=self.parent.bnc
-        self.confBNC=conf
+        self.isWinOpen = False
+        self.channel = channel
+        self.color = color
+        self.parent = parent
+        self.bnc = self.parent.bnc
+        self.confBNC = conf
         self.setup()
         self.valueIni()
         self.actionButton()
         
     def setup(self):
 
-        vbox1=QVBoxLayout()
-        hbox=QHBoxLayout()
-        hbox1=QHBoxLayout()
+        vbox1 = QVBoxLayout()
+        hbox = QHBoxLayout()
+        hbox1 = QHBoxLayout()
 
-        self.name=QLineEdit(self.channel)
+        self.name = QLineEdit(self.channel)
         
         #self.name.setStyleSheet('border-width: 2px;border-style: solid;border-color: white')
         self.name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.name.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         hbox.addWidget(self.name)
-        self.state=QComboBox(self)
+        self.state = QComboBox(self)
         self.state.addItem('Enable')
         self.state.addItem('Disable')
         hbox.addWidget(self.state)
-        self.mode=QComboBox(self)
+        self.mode = QComboBox(self)
         self.mode.addItem('Normal')
         self.mode.addItem('Duty circle')
         self.mode.addItem('Burst')
@@ -296,18 +292,18 @@ class WIDGETBNC(QWidget):
         hbox.addWidget(self.mode)
         vbox1.addLayout(hbox)
 
-        lab1=QLabel('Delay (s)')
+        lab1 = QLabel('Delay (s)')
         lab1.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self.boxDelay=QDoubleSpinBox()
+        self.boxDelay = QDoubleSpinBox()
         self.boxDelay.setDecimals(9)
         self.boxDelay.setMaximum(1)
         self.boxDelay.setStepType(QAbstractSpinBox.StepType.AdaptiveDecimalStepType)
         hbox1.addWidget(lab1)
         hbox1.addWidget(self.boxDelay)
         hbox1.addSpacing(100)
-        lab2=QLabel('Width (s)')
+        lab2 = QLabel('Width (s)')
         lab2.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self.boxWidth=QDoubleSpinBox()
+        self.boxWidth = QDoubleSpinBox()
         self.boxWidth.setDecimals(9)
         self.boxWidth.setMaximum(1)
         self.boxWidth.setStepType(QAbstractSpinBox.StepType.AdaptiveDecimalStepType)
@@ -315,12 +311,12 @@ class WIDGETBNC(QWidget):
         hbox1.addWidget(self.boxWidth)
 
         vbox1.addLayout(hbox1)
-        widget=QWidget()
+        widget = QWidget()
         widget.setLayout(vbox1)
         widget.setObjectName("colorWidget")
         #border-width: 2px;border-style: solid;border-color: white
         widget.setStyleSheet('QWidget#colorWidget{ border-width: 1px;border-style: solid;border-color: white}')
-        vbox2=QVBoxLayout()
+        vbox2 = QVBoxLayout()
         vbox2.addWidget(widget)
         self.setLayout(vbox2)
         
@@ -339,16 +335,16 @@ class WIDGETBNC(QWidget):
 
         if self.state.currentIndex()==0:
             
-            mess=':'+str(self.channel)+':STATE ON '
-            if self.parent.onehzIsRunning==False :
+            mess = ':'+str(self.channel)+':STATE ON '
+            if self.parent.onehzIsRunning is False :
                 self.confBNC.setValue(self.channel+'/state','ON')
             self.bnc.write(mess)
             time.sleep(0.1)
             self.name.setStyleSheet("font: bold 25px ;background-color: red" )
             # print(self.channel,mess)
         else :
-            mess=':'+str(self.channel)+':STATE OFF '
-            if self.parent.onehzIsRunning==False :
+            mess = ':'+str(self.channel)+':STATE OFF '
+            if self.parent.onehzIsRunning is False :
                 self.confBNC.setValue(self.channel+'/state','OFF')
             self.bnc.write(mess)
             time.sleep(0.1)
@@ -356,41 +352,41 @@ class WIDGETBNC(QWidget):
         #self.bnc.query(":DISP:UPDATE")
     
     def DELAY(self):
-        val=self.boxDelay.value()
-        mess=':'+str(self.channel)+':DELAY '+str(val)
+        val = self.boxDelay.value()
+        mess = ':'+str(self.channel)+':DELAY '+str(val)
         self.bnc.write(mess)
-        if self.parent.onehzIsRunning==False :
+        if self.parent.onehzIsRunning is False :
             self.confBNC.setValue(self.channel+'/delay',val)
         #self.bnc.query(":DISP:UPDATE")
 
     def WIDTH(self):
-        val=self.boxWidth.value()
-        mess=':'+str(self.channel)+':WIDT '+str(val)
+        val = self.boxWidth.value()
+        mess = ':'+str(self.channel)+':WIDT '+str(val)
         self.bnc.write(mess)
-        if self.parent.onehzIsRunning==False :
+        if self.parent.onehzIsRunning is False :
             self.confBNC.setValue(self.channel+'/width',val)
         #self.bnc.query(":DISP:UPDATE")
 
     def MODE(self):
-        if self.mode.currentIndex()==0:
+        if self.mode.currentIndex() == 0:
             mess=':' +str(self.channel)+':CMOD NORMal'
             self.bnc.write(mess)
-            if self.parent.onehzIsRunning==False :
+            if self.parent.onehzIsRunning is False :
                 self.confBNC.setValue(self.channel+'/mode','NORMal')
         if self.mode.currentIndex()==1:
             mess=':' +str(self.channel)+':CMOD DCYClE'
-            if self.parent.onehzIsRunning==False :
+            if self.parent.onehzIsRunning is False :
                 self.confBNC.setValue(self.channel+'/mode','DCYClE')
             self.bnc.write(mess)
         if self.mode.currentIndex()==2:
             mess=':' +str(self.channel)+':CMOD BURS'
             self.bnc.write(mess)
-            if self.parent.onehzIsRunning==False :
+            if self.parent.onehzIsRunning is False :
                 self.confBNC.setValue(self.channel+'/mode','BURST')
         if self.mode.currentIndex()==3:
             mess=':' +str(self.channel)+':CMOD SING'
             self.bnc.write(mess)
-            if self.parent.onehzIsRunning==False :
+            if self.parent.onehzIsRunning is False :
                 self.confBNC.setValue(self.channel+'/mode','SINGle')
         #self.bnc.query(":DISP:UPDATE")
 
@@ -407,27 +403,27 @@ class WIDGETBNC(QWidget):
         time.sleep(0.01)
         self.bnc.write(":"+"self.channel"+":POLarity NORMal")
         time.sleep(0.01)
-        if self.confBNC.value(self.channel+'/mode')=='NORMal':
+        if self.confBNC.value(self.channel+'/mode') == 'NORMal':
             self.mode.setCurrentIndex(0)
-        if self.confBNC.value(self.channel+'/mode')=='DCYClE':
+        if self.confBNC.value(self.channel+'/mode') == 'DCYClE':
             self.mode.setCurrentIndex(1)
-        if self.confBNC.value(self.channel+'/mode')=='BURST':
+        if self.confBNC.value(self.channel+'/mode') == 'BURST':
             self.mode.setCurrentIndex(2)
-        if self.confBNC.value(self.channel+'/mode')=='SINGle':
+        if self.confBNC.value(self.channel+'/mode') == 'SINGle':
             self.mode.setCurrentIndex(3)
         self.MODE()
         time.sleep(0.01)
         
-        d=self.confBNC.value(self.channel+'/delay')
+        d = self.confBNC.value(self.channel+'/delay')
         self.boxDelay.setValue(round(float(d),9))
-        mess=':'+str(self.channel)+':DELAY '+str(round(float(d),9))
+        mess = ':'+str(self.channel)+':DELAY '+str(round(float(d),9))
         
         self.bnc.write(mess)
         time.sleep(0.05)
 
-        w=self.confBNC.value(self.channel+'/width')
+        w = self.confBNC.value(self.channel+'/width')
         self.boxWidth.setValue(round(float(w),9))
-        mess=':'+str(self.channel)+':WIDTH '+str(round(float(w),9))
+        mess = ':'+str(self.channel)+':WIDTH '+str(round(float(w),9))
         self.bnc.write(mess)
         time.sleep(0.05)
 
@@ -443,6 +439,6 @@ class WIDGETBNC(QWidget):
 
 if __name__ =='__main__':
     appli=QApplication(sys.argv)
-    tt=BNCBOX()
+    tt=BNCBOX(com='com3', relayChannel=2)
     tt.show()
     appli.exec()

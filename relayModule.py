@@ -6,285 +6,282 @@ Created on Thu Apr 18
 inspired from devantech pip install 
 user = admin
 password : password
+
+Modified: added connection state tracking and auto-reconnect
 """
 
 import socket
+import time
+import threading
+
 
 class RELAY():
 
-    def __init__(self, ip = "10.0.1.79", port = 17494, password  = None, moduleID = 18):   
+    def __init__(self, ip="10.0.1.79", port=17494, password=None, moduleID=18,
+                 auto_reconnect=True, reconnect_interval=5.0,
+                 on_state_change=None):
         """
         Parameters:
-                ip (string): The IP address of the module
-                port (int): The port number of the module
-                password (string): The password used to unlock the module
-                moduleID 18 for ETh002
-                for conection to web interface : user admin password password
+            ip (string): The IP address of the module
+            port (int): The port number of the module
+            password (string): The password used to unlock the module
+            moduleID: 19 for ETH008
+            auto_reconnect (bool): Enable automatic reconnection on failure
+            reconnect_interval (float): Seconds between reconnection attempts
+            on_state_change (callable): Callback(is_connected: bool) called on state change
         """
-
         self.module_id = moduleID
         self.ip = ip
         self.port = port
         self.password = password
+        self.auto_reconnect = auto_reconnect
+        self.reconnect_interval = reconnect_interval
+        self.on_state_change = on_state_change
+
+        self._connected = False
+        self._stop_reconnect = False
+        self._reconnect_thread = None
+        self._lock = threading.Lock()
+
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    
+
+    # ------------------------------------------------------------------ #
+    #  Connection state
+    # ------------------------------------------------------------------ #
+
+    @property
+    def is_connected(self):
+        return self._connected
+
+    def _set_connected(self, state: bool):
+        """Update connection flag and fire the callback if the state changed."""
+        if self._connected != state:
+            self._connected = state
+            if self.on_state_change is not None:
+                try:
+                    self.on_state_change(state)
+                except Exception:
+                    pass
+
+    # ------------------------------------------------------------------ #
+    #  Public API
+    # ------------------------------------------------------------------ #
+
     def connect(self):
         """
         Tries to connect to an ETH module.
-
-        If a connection is established it validates the module ID to make sure that we are talking to the right kind of module and then sends the password.
+        Raises an exception if the connection fails.
         """
+        with self._lock:
+            self._do_connect()
+
+    def _do_connect(self):
+        """Internal (lock must be held by caller)."""
         try:
+            # Re-create socket in case it was closed
+            self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.socket.settimeout(3.0)
             self.socket.connect((self.ip, self.port))
-            print('Connected to relay @ ',self.ip,'on port : ', self.port)
-        except:
+            print(f'Connected to relay @ {self.ip} on port : {self.port}')
+        except Exception as e:
+            self._set_connected(False)
             raise
-        if self.checkModuleID() != True:
-            self.close()
+
+        if not self.checkModuleID():
+            self._do_close()
             raise Exception("Received unexpected ID from module.")
-        
-        if self.isPasswordEnabled() == True:
-            if self.sendPassword() == False:
-                self.close()
+
+        if self.isPasswordEnabled():
+            if not self.sendPassword():
+                self._do_close()
                 raise Exception("Wrong password sent to module.")
-           
-    def checkModuleID(self):
-        """
-        Checks the module is of the expected type.
 
-        Returns:
-            bool: true if the correct module is found false otherwise.
-        """
-        self.write(b'\x10')
-        d = self.read(3)
-        if d[0] != self.module_id:
-            return False
-        return True
+        self._set_connected(True)
 
-    def isPasswordEnabled(self):
-        """
-        Checks to see if the password is enabled.
+    def _do_close(self):
+        """Internal socket close (lock must be held by caller)."""
+        try:
+            self.socket.close()
+        except Exception:
+            pass
+        self._set_connected(False)
 
-        Returns:
-            bool: True if the password is enabled, false otherwise.
-        """
-        self.write(b'\x7a')
-        d = self.read(1)
-        if d[0] == 0:
-            return True
-        return False
-
-    def sendPassword(self):
-        """
-        Sends the password to the module and checks for success.
-
-        Returns:
-            bool: True is accepted, false otherwise.
-        """
-        pw = b'\x79' + bytes(self.password, "ascii")
-        self.write(pw)
-        d = self.read(1)
-        if d[0] != 1:
-            return False
-        return True 
-    
     def close(self):
+        """Close the connection and stop the auto-reconnect loop."""
+        self._stop_reconnect = True
+        if self._reconnect_thread is not None:
+            self._reconnect_thread.join(timeout=self.reconnect_interval + 1)
+        with self._lock:
+            self._do_close()
+
+    # ------------------------------------------------------------------ #
+    #  Auto-reconnect
+    # ------------------------------------------------------------------ #
+
+    def start_reconnect_watcher(self):
         """
-        Closes the connection to a module.
+        Start a background thread that monitors the connection and
+        reconnects automatically when it drops.
+        Call this once after a successful connect() if you want the feature.
         """
-        self.socket.close()
+        if self._reconnect_thread is not None and self._reconnect_thread.is_alive():
+            return  # already running
+        self._stop_reconnect = False
+        self._reconnect_thread = threading.Thread(
+            target=self._reconnect_loop, daemon=True, name="relay-reconnect"
+        )
+        self._reconnect_thread.start()
+
+    def _reconnect_loop(self):
+        while not self._stop_reconnect:
+            time.sleep(self.reconnect_interval)
+            if self._stop_reconnect:
+                break
+            # Probe the connection with a lightweight command
+            try:
+                with self._lock:
+                    if not self._connected:
+                        raise Exception("known disconnected")
+                    self.write(b'\x10')      # getModuleInfo command
+                    d = self._read_raw(3)
+                    if not d or d[0] != self.module_id:
+                        raise Exception("bad probe response")
+            except Exception:
+                print(f"[relay] Connection lost – retrying in {self.reconnect_interval}s …")
+                with self._lock:
+                    self._set_connected(False)
+                # Try to reconnect (outside the lock for the delay, inside for socket)
+                while not self._stop_reconnect and not self._connected:
+                    time.sleep(self.reconnect_interval)
+                    try:
+                        with self._lock:
+                            self._do_connect()
+                        print("[relay] Reconnected successfully.")
+                    except Exception as e:
+                        print(f"[relay] Reconnection attempt failed: {e}")
+
+    # ------------------------------------------------------------------ #
+    #  Low-level I/O
+    # ------------------------------------------------------------------ #
 
     def write(self, message):
-        """
-        Writes data out to a module.
-        Parameters:
-            message (string): The data to write.
-        """
+        """Write raw bytes to the module."""
         try:
             self.socket.sendall(message)
-        except:
+        except Exception:
+            self._set_connected(False)
             raise
-            
-    def read(self, number):
-        """
-        Reads data back from a module.
 
-        Parameters:
-            number (int): The number of bytes to read.
-
-        Returns:
-            array: The data received.
-        """
+    def _read_raw(self, number):
+        """Read *number* bytes; returns list of ints. Does NOT update state."""
         chunks = []
         bytes_received = 0
         while bytes_received < number:
-            try:
-                chunk = self.socket.recv(2048)
-                if chunk == '':
-                    raise Exception("Unable to read the expected number of bytes")
-                chunks.extend(chunk)
-                bytes_received = bytes_received + len(chunk)
-            except:
-                raise
+            chunk = self.socket.recv(2048)
+            if not chunk:
+                raise Exception("Socket closed while reading")
+            chunks.extend(chunk)
+            bytes_received += len(chunk)
         return chunks
-    def getSerialNumber(self):
-        """
-        Gets the serial number from the module.
 
-        Returns:
-            array: The 5 byte mac address read back from the module.
-        """
+    def read(self, number):
+        """Read *number* bytes; marks disconnected on error."""
+        try:
+            return self._read_raw(number)
+        except Exception:
+            self._set_connected(False)
+            raise
+
+    # ------------------------------------------------------------------ #
+    #  Module commands
+    # ------------------------------------------------------------------ #
+
+    def checkModuleID(self):
+        self.write(b'\x10')
+        d = self.read(3)
+        return d[0] == self.module_id
+
+    def isPasswordEnabled(self):
+        self.write(b'\x7a')
+        d = self.read(1)
+        return d[0] == 0
+
+    def sendPassword(self):
+        pw = b'\x79' + bytes(self.password, "ascii")
+        self.write(pw)
+        d = self.read(1)
+        return d[0] == 1
+
+    def getSerialNumber(self):
         self.write(b'\x77')
         return self.read(6)
 
     def getVolts(self):
-        """
-        Reads the voltage back from the module.
-
-        Returns:
-            float: the voltage.
-        """
         self.write(b'\x78')
         d = self.read(1)
-        vl = d[0] / 10
-        return vl
+        return d[0] / 10
 
     def getModuleInfo(self):
-        """
-        Gets the module info.
-
-        Returns:
-            array: the module ID, hardware and firmware versions.
-        """
         self.write(b'\x10')
-        d = self.read(3)
-        return d
-    
+        return self.read(3)
+
     def getDigitalOutputs(self):
-        """
-        Get an array that represents the states of the digital outputs.
-
-        Returns:
-            array: Bytes indicating the states of the outputs.
-        """
         self.write(b'\x24')
-        d = self.read(1)
-        return d
-    
-    def getDO1State(self):
-        """
-        Get the state of digital output 1.
+        return self.read(1)
 
-        Returns:
-            int: 1 for active 0 for inactive
-        """
+    def getDO1State(self):
         d = self.getDigitalOutputs()
-        st = 1 if d[0] & 0b00000001 else 0
-        return st
+        return 1 if d[0] & 0b00000001 else 0
 
     def getDO2State(self):
-        """
-        Get the state of digital output 2.
-
-        Returns:
-            int: 1 for active 0 for inactive
-        """
         d = self.getDigitalOutputs()
-        st = 1 if d[0] & 0b00000010 else 0
-        return st
-    
+        return 1 if d[0] & 0b00000010 else 0
+
     def digitalActive(self, port, pulse):
-        """
-        Set a digital output active.
-
-        Parameters:
-            port (int): The digital io port to set.
-            pulse (int): The pulse time for the change.
-        """
-        message = "\x20"
-        message += chr(port)
-        message += chr(pulse)
+        message = "\x20" + chr(port) + chr(pulse)
         self.write(bytes(message, "utf-8"))
-        d = self.read(1)
-                
+        self.read(1)
+
     def digitalInactive(self, port, pulse):
-        """
-        Set a digital output inactive.
-
-        Parameters:
-            port (int): The digital io port to set.
-            pulse (int): The pulse time for the change.
-        """
-        message = "\x21"
-        message += chr(port)
-        message += chr(pulse)
+        message = "\x21" + chr(port) + chr(pulse)
         self.write(bytes(message, "utf-8"))
-        d = self.read(1)
+        self.read(1)
 
     def setDigitalState(self, port, pulse, state):
-        """
-        Set the state of a digital output.
-
-        Parameters:
-            port (int): The digital output to set.
-            pulse (int): The pulse time for the change.
-            state (int): The state to set, 0 for inactive, otherwise active.
-        """
         if state == 0:
-           self.digitalInactive(port, pulse)
+            self.digitalInactive(port, pulse)
         else:
             self.digitalActive(port, pulse)
 
     def setDO1Active(self):
-        """
-        Sets digital output 1 to active.
-        """
         self.digitalActive(1, 0)
 
     def setDO2Active(self):
-        """
-        Sets digital output 2 to active
-        """
         self.digitalActive(2, 0)
 
     def setDO1Inactive(self):
-        """
-        Sets digital output 1 to inactive.
-        """
         self.digitalInactive(1, 0)
-    
+
     def setDO2Inactive(self):
-        """
-        Sets digital output 2 to inactive
-        """
-        self.digitalInactive(2, 0)  
+        self.digitalInactive(2, 0)
 
-    def getDO1State(self):
-        """
-        Get the state of digital output 1.
 
-        Returns:
-            int: 1 for active 0 for inactive
-        """
-        d = self.getDigitalOutputs()
-        st = 1 if d[0] & 0b00000001 else 0
-        return st
-
-    def getDO2State(self):
-        """
-        Get the state of digital output 2.
-
-        Returns:
-            int: 1 for active 0 for inactive
-        """
-        d = self.getDigitalOutputs()
-        st = 1 if d[0] & 0b00000010 else 0
-        return st
-
+# ------------------------------------------------------------------ #
+#  Quick test
+# ------------------------------------------------------------------ #
 if __name__ == "__main__":
-    mod = RELAY(ip = "10.0.1.79", port = 17494)
+    def on_change(connected):
+        print(f"[callback] Relay connected = {connected}")
+
+    mod = RELAY(ip="10.0.8.110", port=17494, moduleID=19,
+                auto_reconnect=True, reconnect_interval=5.0,
+                on_state_change=on_change)
     mod.connect()
+    mod.start_reconnect_watcher()
+
     print(mod.getModuleInfo())
-    mod.setDO1Inactive()
-    print(mod.getDO1State(), mod.getDO2State(), mod.getSerialNumber())
+    mod.digitalActive(1, 0)
+    time.sleep(5)
+    mod.digitalInactive(1, 0)
+
     mod.close()
