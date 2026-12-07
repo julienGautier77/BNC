@@ -323,6 +323,9 @@ class BNCBOX(QWidget):
         self.OneHzTriggButton = QToolButton()
         self.OneHzTriggButton.setText('1hz')
         hbox.addWidget(self.OneHzTriggButton)
+        if self.relay is None:   # sans relais, pas de passage a 1 Hz
+            self.OneHzTriggButton.setEnabled(False)
+            self.OneHzTriggButton.setToolTip('1 Hz impossible : pas de relais (ipRelay=None)')
 
         delayLabel = QLabel('Delay 1hz')
         hbox.addWidget(delayLabel)
@@ -443,6 +446,8 @@ class BNCBOX(QWidget):
             self.anim.stop()
 
     def ONEHZ(self):
+        if self.relay is None:   # sans relais, pas de passage a 1 Hz
+            return
         if self.bnc is None: return
         if self.onehzIsRunning is False:
             if self.isrunnig is False:

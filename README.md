@@ -31,4 +31,4 @@ copy `confBNC.ini.example` to `confBNC.ini` on a new PC.
 Each PC uses a small local launcher (not in git), e.g. `BNC_Rosa.py`:
     BNCBOX(com='com3', relayChannel=1, name='Rosa')
 
-Sans relais (ex. Dana) : `BNCBOX(com='com4', ipRelay=None, name='DanA')` — pas de connexion au relais, pas de bascule 1 Hz par relais.
+Sans relais (ex. Dana) : `BNCBOX(com='com4', ipRelay=None, name='DanA')` — pas de connexion au relais, bouton 1 Hz désactivé (le passage à 1 Hz passe par le relais).
