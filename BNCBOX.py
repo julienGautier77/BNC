@@ -119,7 +119,22 @@ class BNCBOX(QWidget):
         self._bnc_lock = threading.Lock()
         self._connect_bnc()                  # initial connection attempt
         self.ipRelay = ipRelay
-        # ---- Relay connection ----
+        # ---- Relay connection (ipRelay=None : pas de relais, ex. Dana) ----
+        self.relay = None
+        if self.ipRelay is not None:
+            self._connect_relay()
+
+        # ---- Build UI ----
+        self.setup()
+        self.actionButton()
+        self.iniValue()
+
+        # Sync LEDs to current state
+        if self.relay is not None:
+            self._update_relay_led(self.relay.is_connected)
+        self._update_bnc_led(self._bnc_connected)
+
+    def _connect_relay(self):
         self.relay = relayModule.RELAY(
             ip=self.ipRelay, port=17494, moduleID=19,
             auto_reconnect=True, reconnect_interval=5.0,
@@ -133,15 +148,6 @@ class BNCBOX(QWidget):
                 self.relay.digitalActive(i, 0)
         except Exception as e:
             print(f"[BNC] Relay connection failed at startup: {e}")
-
-        # ---- Build UI ----
-        self.setup()
-        self.actionButton()
-        self.iniValue()
-
-        # Sync LEDs to current state
-        self._update_relay_led(self.relay.is_connected)
-        self._update_bnc_led(self._bnc_connected)
 
     # ------------------------------------------------------------------ #
     #  BNC serial connect / watcher
@@ -358,18 +364,19 @@ class BNCBOX(QWidget):
 
         hboxStatus.addSpacing(30)
 
-        # Relay status
-        self.relayLED.show()
-        hboxStatus.addWidget(self.relayLED)
-        self.relayStatusLabel.setStyleSheet("color: #aaaaaa;")
-        self.relayStatusLabel.show()
-        hboxStatus.addWidget(self.relayStatusLabel)
+        # Relay status (absent si ipRelay=None)
+        if self.relay is not None:
+            self.relayLED.show()
+            hboxStatus.addWidget(self.relayLED)
+            self.relayStatusLabel.setStyleSheet("color: #aaaaaa;")
+            self.relayStatusLabel.show()
+            hboxStatus.addWidget(self.relayStatusLabel)
 
-        self.relayReconnectButton = QToolButton(self)
-        self.relayReconnectButton.setText("↺ Relay")
-        self.relayReconnectButton.setToolTip("Forcer une reconnexion immédiate au relay")
-        self.relayReconnectButton.clicked.connect(self._manual_reconnect_relay)
-        hboxStatus.addWidget(self.relayReconnectButton)
+            self.relayReconnectButton = QToolButton(self)
+            self.relayReconnectButton.setText("↺ Relay")
+            self.relayReconnectButton.setToolTip("Forcer une reconnexion immédiate au relay")
+            self.relayReconnectButton.clicked.connect(self._manual_reconnect_relay)
+            hboxStatus.addWidget(self.relayReconnectButton)
 
         hboxStatus.addStretch()
         vbox.addLayout(hboxStatus)
@@ -451,11 +458,13 @@ class BNCBOX(QWidget):
             self.widCh4.boxDelay.setValue(v4 + d)
             self.bnc.write(':PULSE3:DELAY ' + str(round(float(v3 + d), 9)))
             self.bnc.write(':PULSE4:DELAY ' + str(round(float(v4 + d), 9)))
-            self.relay.digitalInactive(self.relayChanel, 0)
-            self.relay.digitalActive(8, 0)
+            if self.relay is not None:
+                self.relay.digitalInactive(self.relayChanel, 0)
+                self.relay.digitalActive(8, 0)
         else:
             self.OneHzTriggButton.setStyleSheet("background-color: transparent")
-            self.relay.digitalActive(self.relayChanel, 0)
+            if self.relay is not None:
+                self.relay.digitalActive(self.relayChanel, 0)
             time.sleep(0.1)
             self.widCh1.valueIni()
             time.sleep(0.1)
@@ -515,7 +524,8 @@ class BNCBOX(QWidget):
                 self.bnc.close()
             except Exception:
                 pass
-        self.relay.close()
+        if self.relay is not None:
+            self.relay.close()
 
 
 # ------------------------------------------------------------------ #
