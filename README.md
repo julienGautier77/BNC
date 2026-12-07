@@ -21,5 +21,12 @@ Test with model 505 on win 10
   
   tt.show()
   
-  appli.exec()   
-  
+  appli.exec()
+
+## Configuration
+`confBNC.ini` (delays, widths, channel names) is local to each PC and not tracked:
+copy `confBNC.ini.example` to `confBNC.ini` on a new PC.
+
+## Launch
+Each PC uses a small local launcher (not in git), e.g. `BNC_Rosa.py`:
+    BNCBOX(com='com3', relayChannel=1, name='Rosa')
